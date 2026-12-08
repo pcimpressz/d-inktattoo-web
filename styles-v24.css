@@ -44,3 +44,16 @@
 
 /* 4) Galéria: a portrék ne vágódjanak le fejnél */
 .drive-gallery-card img{object-position:center 30%}
+
+/* 5) A [hidden] attribútum mindig erősebb legyen, mint a display szabályok
+      (eddig a "Galéria betöltése…" doboz a betöltés után is látható maradt) */
+[hidden]{display:none!important}
+
+/* 6) Mobilon a Facebook gomb ne nyúljon szét teljes szélességre */
+@media(max-width:1080px){
+  .nav .nav-facebook{align-self:flex-start;margin-top:8px}
+}
+
+/* 7) A hero szövege ne érjen a plakát széléhez */
+.hero-content{min-width:0}
+.hero-lead{max-width:min(720px,100%)}
