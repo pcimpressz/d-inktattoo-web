@@ -1,0 +1,72 @@
+name: élő oldal tükrözése a repóba
+
+# A https://www.d-inktattoo.hu/ élő oldalát tükrözi a repóba, byte-pontosan.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tukrozes
+        run: |
+          set -euo pipefail
+          python3 -u - <<'PY'
+          import os, re, urllib.request
+
+          B = "https://www.d-inktattoo.hu/"
+          U = {"User-Agent": "Mozilla/5.0"}
+          A = re.compile(r'(?:src|href)="([^"]+)"')
+          C = re.compile(r"url\(\s*['\"]?([^'\")]+)")
+          saved = {}
+
+          def get(p):
+              r = urllib.request.Request(B + p.lstrip('/'), headers=U)
+              return urllib.request.urlopen(r, timeout=60).read()
+
+          def loc(p):
+              p = p.split('?')[0].split('#')[0].strip().lstrip('/')
+              if not p or p.startswith(('http', '//', 'mailto:', 'tel:', 'data:', 'javascript:')):
+                  return None
+              return p
+
+          def save(ref):
+              n = loc(ref)
+              if not n or n in saved:
+                  return
+              d = get(ref)
+              saved[n] = d
+              os.makedirs(os.path.dirname(n) or '.', exist_ok=True)
+              with open(n, 'wb') as fh:
+                  fh.write(d)
+              print('letoltve:', n, len(d))
+
+          save('index.html')
+          for r in dict.fromkeys(A.findall(saved['index.html'].decode('utf-8', 'replace'))):
+              save(r)
+          for n in list(saved):
+              if n.endswith('.css'):
+                  for r in dict.fromkeys(C.findall(saved[n].decode('utf-8', 'replace'))):
+                      save(r)
+          print('fajlok:', len(saved))
+          PY
+
+      - name: Mentes
+        run: |
+          set -euo pipefail
+          git config user.name "d-ink mirror"
+          git config user.email "pcimpressz@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nincs valtozas."
+          else
+            git commit -m "chore: elo d-inktattoo.hu forras tukrozese"
+            git push
+          fi
+          git ls-files
