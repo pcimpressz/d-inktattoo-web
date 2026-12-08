@@ -1,0 +1,120 @@
+name: d-ink élesítés
+
+# Kézi indítás. ellenorzes: csak kiírja a tárhely könyvtárszerkezetét.
+# elesites: a repó tartalmát a webrootba tölti.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Kapcsolat- és könyvtárellenőrzés, vagy élesítés
+        type: choice
+        options:
+          - ellenorzes
+          - elesites
+        default: ellenorzes
+        required: true
+      mappa:
+        description: Célmappa a tárhelyen (üresen hagyva a bejelentkezési könyvtár)
+        type: string
+        default: ''
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dink-ftp-production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Feltoltes
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          MODE: ${{ inputs.mode }}
+          TARGET: ${{ inputs.mappa }}
+        run: |
+          set -euo pipefail
+          python3 -u - <<'PY'
+          import os, ftplib, sys
+
+          HOST = 'ftp.nethely.hu'
+          USER = os.environ.get('FTP_USER', '')
+          PW = os.environ.get('FTP_PASSWORD', '')
+          MODE = os.environ.get('MODE', 'ellenorzes')
+          TARGET = (os.environ.get('TARGET') or '').strip('/')
+          if MODE not in ('ellenorzes', 'elesites'):
+              sys.exit('Ervenytelen mod.')
+          if not USER or not PW:
+              sys.exit('Hianyznak az FTP titkok: FTP_USER es FTP_PASSWORD a repo Settings -> Secrets and variables -> Actions alatt.')
+
+          SKIP_DIRS = {'.git', '.github'}
+          SKIP_FILES = {'README.md', '.gitignore'}
+
+          def connect():
+              try:
+                  f = ftplib.FTP_TLS(timeout=90)
+                  f.connect(HOST, 21, timeout=90)
+                  f.login(USER, PW)
+                  f.prot_p()
+                  f.set_pasv(True)
+                  print('FTPS kapcsolat OK')
+                  return f
+              except Exception as e:
+                  print('FTPS nem sikerult, sima FTP:', e)
+                  f = ftplib.FTP(timeout=90)
+                  f.connect(HOST, 21, timeout=90)
+                  f.login(USER, PW)
+                  f.set_pasv(True)
+                  print('FTP kapcsolat OK')
+                  return f
+
+          def ensure(f, d):
+              if not d:
+                  return
+              base = f.pwd()
+              for p in d.split('/'):
+                  if not p:
+                      continue
+                  try:
+                      f.cwd(p)
+                  except Exception:
+                      f.mkd(p)
+                      f.cwd(p)
+              f.cwd(base)
+
+          f = connect()
+          print('belepesi konyvtar:', f.pwd())
+          print('--- konyvtar tartalma ---')
+          f.retrlines('LIST')
+          if TARGET:
+              ensure(f, TARGET)
+              f.retrlines('LIST')
+          if MODE == 'ellenorzes':
+              print('Ellenorzes kesz, semmi nem valtozott.')
+              f.quit()
+              sys.exit(0)
+
+          count = 0
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+              for name in sorted(files):
+                  if name in SKIP_FILES:
+                      continue
+                  local = os.path.join(root, name)
+                  rel = os.path.relpath(local, '.').replace(os.sep, '/')
+                  remote = TARGET + '/' + rel if TARGET else rel
+                  ensure(f, os.path.dirname(remote))
+                  with open(local, 'rb') as fh:
+                      f.storbinary('STOR ' + remote, fh)
+                  print('feltoltve:', remote, os.path.getsize(local))
+                  count += 1
+          f.quit()
+          print('ELESITVE, feltoltve:', count, 'fajl')
+          PY

@@ -1,0 +1,94 @@
+name: d-ink előnézet feltöltése
+
+# A repó tartalmát a tárhely preview/ mappájába tölti fel:
+# https://www.d-inktattoo.hu/preview/
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dink-ftp-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Feltoltes
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          TARGET: preview
+        run: |
+          set -euo pipefail
+          python3 -u - <<'PY'
+          import os, ftplib, sys
+
+          HOST = 'ftp.nethely.hu'
+          USER = os.environ.get('FTP_USER', '')
+          PW = os.environ.get('FTP_PASSWORD', '')
+          TARGET = os.environ.get('TARGET', 'preview')
+          if not USER or not PW:
+              sys.exit('Hianyznak az FTP titkok: FTP_USER es FTP_PASSWORD a repo Settings -> Secrets and variables -> Actions alatt.')
+
+          SKIP_DIRS = {'.git', '.github'}
+          SKIP_FILES = {'README.md', '.gitignore'}
+
+          def connect():
+              try:
+                  f = ftplib.FTP_TLS(timeout=90)
+                  f.connect(HOST, 21, timeout=90)
+                  f.login(USER, PW)
+                  f.prot_p()
+                  f.set_pasv(True)
+                  print('FTPS kapcsolat OK')
+                  return f
+              except Exception as e:
+                  print('FTPS nem sikerult, sima FTP:', e)
+                  f = ftplib.FTP(timeout=90)
+                  f.connect(HOST, 21, timeout=90)
+                  f.login(USER, PW)
+                  f.set_pasv(True)
+                  print('FTP kapcsolat OK')
+                  return f
+
+          def ensure(f, d):
+              if not d:
+                  return
+              base = f.pwd()
+              for p in d.split('/'):
+                  if not p:
+                      continue
+                  try:
+                      f.cwd(p)
+                  except Exception:
+                      f.mkd(p)
+                      f.cwd(p)
+              f.cwd(base)
+
+          f = connect()
+          print('belepesi konyvtar:', f.pwd())
+          ensure(f, TARGET)
+
+          count = 0
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+              for name in sorted(files):
+                  if name in SKIP_FILES:
+                      continue
+                  local = os.path.join(root, name)
+                  rel = os.path.relpath(local, '.').replace(os.sep, '/')
+                  remote = TARGET + '/' + rel if TARGET else rel
+                  ensure(f, os.path.dirname(remote))
+                  with open(local, 'rb') as fh:
+                      f.storbinary('STOR ' + remote, fh)
+                  print('feltoltve:', remote, os.path.getsize(local))
+                  count += 1
+          f.quit()
+          print('osszesen feltoltve:', count, 'fajl ->', TARGET)
+          PY
