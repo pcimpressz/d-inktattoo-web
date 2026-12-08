@@ -24,11 +24,12 @@ jobs:
           U = {"User-Agent": "Mozilla/5.0"}
           A = re.compile(r'(?:src|href)="([^"]+)"')
           C = re.compile(r"url\(\s*['\"]?([^'\")]+)")
+          JS = re.compile(r"assets/[A-Za-z0-9_\-./]+\.(?:mp4|webm|webp|jpe?g|png|svg|gif)")
           saved = {}
 
           def get(p):
               r = urllib.request.Request(B + p.lstrip('/'), headers=U)
-              return urllib.request.urlopen(r, timeout=60).read()
+              return urllib.request.urlopen(r, timeout=120).read()
 
           def loc(p):
               p = p.split('?')[0].split('#')[0].strip().lstrip('/')
@@ -53,6 +54,10 @@ jobs:
           for n in list(saved):
               if n.endswith('.css'):
                   for r in dict.fromkeys(C.findall(saved[n].decode('utf-8', 'replace'))):
+                      save(r)
+          for n in list(saved):
+              if n.endswith('.js'):
+                  for r in dict.fromkeys(JS.findall(saved[n].decode('utf-8', 'replace'))):
                       save(r)
           print('fajlok:', len(saved))
           PY
