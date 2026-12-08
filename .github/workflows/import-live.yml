@@ -10,7 +10,7 @@ permissions:
 jobs:
   import:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -u - <<'PY'
-          import os, re, urllib.request
+          import os, re, time, urllib.request, urllib.error
 
           B = "https://www.d-inktattoo.hu/"
           U = {"User-Agent": "Mozilla/5.0"}
@@ -26,10 +26,23 @@ jobs:
           CSSURL = re.compile(r"url\(\s*['\"]?([^'\")]+)")
           ASSET = re.compile(r"assets/[A-Za-z0-9_\-./]+\.(?:mp4|webm|webp|jpe?g|png|svg|gif|ico)")
           saved = {}
+          skipped = []
 
-          def get(p):
-              r = urllib.request.Request(B + p.lstrip('/'), headers=U)
-              return urllib.request.urlopen(r, timeout=180).read()
+          def get(p, tries=3):
+              url = B + p.lstrip('/')
+              for i in range(tries):
+                  try:
+                      req = urllib.request.Request(url, headers=U)
+                      with urllib.request.urlopen(req, timeout=180) as r:
+                          return r.read()
+                  except urllib.error.HTTPError as e:
+                      if i == tries - 1:
+                          raise
+                      time.sleep(1.5 * (i + 1))
+                  except Exception:
+                      if i == tries - 1:
+                          raise
+                      time.sleep(1.5 * (i + 1))
 
           def loc(p):
               p = p.split('?')[0].split('#')[0].strip().lstrip('/')
@@ -41,19 +54,26 @@ jobs:
               n = loc(ref)
               if not n or n in saved:
                   return
-              d = get(ref)
+              try:
+                  d = get(ref)
+              except Exception as e:
+                  skipped.append((ref, str(e)))
+                  print('KIHAGYVA:', ref, e)
+                  saved[n] = b''
+                  return
               saved[n] = d
               os.makedirs(os.path.dirname(n) or '.', exist_ok=True)
               with open(n, 'wb') as fh:
                   fh.write(d)
               print('letoltve:', n, len(d))
+              time.sleep(0.15)
 
           save('index.html')
           queue = ['index.html']
           done = set()
           while queue:
               name = queue.pop(0)
-              if name in done or name not in saved:
+              if name in done or not saved.get(name):
                   continue
               done.add(name)
               text = saved[name].decode('utf-8', 'replace')
@@ -67,7 +87,7 @@ jobs:
                   if n.endswith(('.html', '.htm', '.css', '.js')):
                       queue.append(n)
                   save(r)
-          print('fajlok:', len(saved))
+          print('fajlok:', len(saved), 'kihagyva:', len(skipped))
           PY
 
       - name: Mentes
