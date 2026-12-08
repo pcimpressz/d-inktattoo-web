@@ -10,7 +10,7 @@ permissions:
 jobs:
   import:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -22,14 +22,14 @@ jobs:
 
           B = "https://www.d-inktattoo.hu/"
           U = {"User-Agent": "Mozilla/5.0"}
-          A = re.compile(r'(?:src|href)="([^"]+)"')
-          C = re.compile(r"url\(\s*['\"]?([^'\")]+)")
-          JS = re.compile(r"assets/[A-Za-z0-9_\-./]+\.(?:mp4|webm|webp|jpe?g|png|svg|gif)")
+          ATTR = re.compile(r'(?:src|href|data-src|poster)="([^"]+)"')
+          CSSURL = re.compile(r"url\(\s*['\"]?([^'\")]+)")
+          ASSET = re.compile(r"assets/[A-Za-z0-9_\-./]+\.(?:mp4|webm|webp|jpe?g|png|svg|gif|ico)")
           saved = {}
 
           def get(p):
               r = urllib.request.Request(B + p.lstrip('/'), headers=U)
-              return urllib.request.urlopen(r, timeout=120).read()
+              return urllib.request.urlopen(r, timeout=180).read()
 
           def loc(p):
               p = p.split('?')[0].split('#')[0].strip().lstrip('/')
@@ -49,16 +49,24 @@ jobs:
               print('letoltve:', n, len(d))
 
           save('index.html')
-          for r in dict.fromkeys(A.findall(saved['index.html'].decode('utf-8', 'replace'))):
-              save(r)
-          for n in list(saved):
-              if n.endswith('.css'):
-                  for r in dict.fromkeys(C.findall(saved[n].decode('utf-8', 'replace'))):
-                      save(r)
-          for n in list(saved):
-              if n.endswith('.js'):
-                  for r in dict.fromkeys(JS.findall(saved[n].decode('utf-8', 'replace'))):
-                      save(r)
+          queue = ['index.html']
+          done = set()
+          while queue:
+              name = queue.pop(0)
+              if name in done or name not in saved:
+                  continue
+              done.add(name)
+              text = saved[name].decode('utf-8', 'replace')
+              refs = list(ATTR.findall(text)) + ASSET.findall(text)
+              if name.endswith('.css'):
+                  refs += CSSURL.findall(text)
+              for r in dict.fromkeys(refs):
+                  n = loc(r)
+                  if not n or n in saved:
+                      continue
+                  if n.endswith(('.html', '.htm', '.css', '.js')):
+                      queue.append(n)
+                  save(r)
           print('fajlok:', len(saved))
           PY
 
@@ -74,4 +82,4 @@ jobs:
             git commit -m "chore: elo d-inktattoo.hu forras tukrozese"
             git push
           fi
-          git ls-files
+          git ls-files | wc -l
